@@ -55,6 +55,52 @@
           </div>
           <div v-else class="text-xs text-green-400 bg-green-900/20 border border-green-700 rounded p-2">✓ 未发现明显性能问题</div>
         </div>
+        <div v-if="store.sortGroup && (store.sortGroup.orderBy.length || store.sortGroup.groupBy.length)" class="bg-slate-800 rounded-lg p-4 border border-slate-700">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-sm font-bold text-slate-400">排序与分组（ORDER BY / GROUP BY）</h3>
+            <div class="flex gap-1.5 text-xs font-mono">
+              <span v-if="store.sortGroup.usesFilesort" class="px-2 py-0.5 rounded bg-red-900/40 border border-red-700 text-red-300">Using filesort</span>
+              <span v-if="store.sortGroup.usesTemporary" class="px-2 py-0.5 rounded bg-red-900/40 border border-red-700 text-red-300">Using temporary</span>
+              <span v-if="!store.sortGroup.usesFilesort && !store.sortGroup.usesTemporary" class="px-2 py-0.5 rounded bg-green-900/30 border border-green-700 text-green-300">可走索引</span>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
+            <div v-if="store.sortGroup.orderBy.length" class="bg-slate-900 rounded p-3 border border-slate-700">
+              <div class="flex justify-between items-center text-xs mb-2">
+                <span class="text-purple-400 font-bold">ORDER BY · {{ store.sortGroup.orderBy.length }} 项</span>
+                <span class="text-slate-500">≈{{ store.sortGroup.sortRows.toLocaleString() }} 行 · 排序开销 {{ store.sortGroup.sortCost }}</span>
+              </div>
+              <div class="space-y-1">
+                <div v-for="(item, i) in store.sortGroup.orderBy" :key="'ob' + i" class="flex items-center gap-2 text-xs">
+                  <span class="font-mono text-slate-200 flex-1 truncate">{{ item.expression }}</span>
+                  <span :class="['px-1.5 py-0.5 rounded font-mono', (item.direction || 'ASC') === 'DESC' ? 'bg-orange-900/40 text-orange-300' : 'bg-slate-800 text-slate-400']">{{ item.direction || 'ASC' }}</span>
+                  <span :class="['px-1.5 py-0.5 rounded', item.indexed ? 'bg-green-900/40 text-green-300' : 'bg-red-900/40 text-red-300']">{{ item.isExpression ? '表达式' : item.indexed ? '索引 ✓' : '无索引' }}</span>
+                </div>
+              </div>
+            </div>
+            <div v-if="store.sortGroup.groupBy.length" class="bg-slate-900 rounded p-3 border border-slate-700">
+              <div class="flex justify-between items-center text-xs mb-2">
+                <span class="text-pink-400 font-bold">GROUP BY · {{ store.sortGroup.groupBy.length }} 项</span>
+                <span class="text-slate-500">≈{{ store.sortGroup.sortRows.toLocaleString() }} 行参与分组</span>
+              </div>
+              <div class="space-y-1">
+                <div v-for="(item, i) in store.sortGroup.groupBy" :key="'gb' + i" class="flex items-center gap-2 text-xs">
+                  <span class="font-mono text-slate-200 flex-1 truncate">{{ item.expression }}</span>
+                  <span :class="['px-1.5 py-0.5 rounded', item.indexed ? 'bg-green-900/40 text-green-300' : 'bg-red-900/40 text-red-300']">{{ item.isExpression ? '表达式' : item.indexed ? '索引 ✓' : '无索引' }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="space-y-1">
+            <div class="text-xs text-slate-500 mb-1">性能影响</div>
+            <div v-for="(imp, i) in store.sortGroup.impacts" :key="i"
+              :class="['text-xs flex items-start gap-2 rounded border p-2',
+                imp.level === 'critical' ? 'bg-red-900/30 border-red-700' : imp.level === 'warning' ? 'bg-yellow-900/30 border-yellow-700' : 'bg-blue-900/20 border-blue-800']">
+              <span :class="imp.level === 'critical' ? 'text-red-400' : imp.level === 'warning' ? 'text-yellow-400' : 'text-blue-400'">{{ imp.level === 'info' ? 'ℹ' : '⚠' }}</span>
+              <span :class="imp.level === 'critical' ? 'text-red-300' : imp.level === 'warning' ? 'text-yellow-300' : 'text-blue-300'">{{ imp.message }}</span>
+            </div>
+          </div>
+        </div>
         <div v-if="store.plan" class="bg-slate-800 rounded-lg p-4 border border-slate-700">
           <h3 class="text-sm font-bold text-slate-400 mb-3">执行计划树</h3>
           <div class="overflow-x-auto">
@@ -86,13 +132,14 @@ const PlanNode = defineComponent({
       if (!props.node) return null
       const n = props.node as any
       const indent = '  '.repeat(props.depth || 0)
-      const opColor = n.operation.includes('Scan') ? '#22c55e' : n.operation.includes('Join') ? '#f97316' : n.operation.includes('Sort') ? '#8b5cf6' : '#06b6d4'
+      const opColor = n.operation.includes('Scan') ? '#22c55e' : n.operation.includes('Join') ? '#f97316' : n.operation.includes('Sort') ? '#8b5cf6' : n.operation.includes('Aggregate') ? '#ec4899' : '#06b6d4'
       return h('div', [
         h('div', { style: `padding-left: ${(props.depth || 0) * 20}px` }, [
           h('span', { style: 'color: #475569' }, indent.replace(/\s\s/g, '│ ').replace(/│ $/, '└─')),
           h('span', { style: `color: ${opColor}; font-weight: bold` }, n.operation),
           n.table ? h('span', { style: 'color: #94a3b8' }, ` on ${n.table}`) : null,
           n.index ? h('span', { style: 'color: #eab308' }, ` [${n.index}]`) : null,
+          n.filter ? h('span', { style: 'color: #a78bfa' }, ` {${n.filter}}`) : null,
           h('span', { style: 'color: #64748b' }, ` cost=${n.cost.toFixed(1)} rows=${n.rows}`),
         ]),
         ...(n.children || []).map((child: any) => h(PlanNode, { node: child, depth: (props.depth || 0) + 1 }))
